@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { fetchAPI, logout } from '../utils/api';
+import { fetchAPI, logout, BASE_URL } from '../utils/api';
 import { io } from 'socket.io-client';
 
 const AdminDashboard = () => {
@@ -68,7 +68,7 @@ const AdminDashboard = () => {
     setMobileNumber(storedUser.mobileNumber || '');
     loadData();
 
-    socketRef.current = io('http://localhost:5000');
+    socketRef.current = io(BASE_URL);
     socketRef.current.emit('join_admin');
     
     socketRef.current.on('receive_message', (msg) => {
