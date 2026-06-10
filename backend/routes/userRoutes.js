@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { getMyMessages, sendMessageToAdmin, getUserGroups, sendMessageToGroup } = require('../controllers/userController');
+const { getMyMessages, sendMessageToAdmin, getUserGroups, sendMessageToGroup, deleteMessage } = require('../controllers/userController');
 const { verifyToken } = require('../middleware/auth');
 
 // Ensure user is logged in before they can use these routes
@@ -17,5 +17,8 @@ router.get('/groups', getUserGroups);
 
 // Send a message to a group
 router.post('/messages/group', sendMessageToGroup);
+
+// Delete a message
+router.delete('/messages/:id', deleteMessage);
 
 module.exports = router;

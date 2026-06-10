@@ -9,7 +9,9 @@ const {
   sendPrivateMessage,
   getAllMessages,
   deleteUser,
-  sendBroadcastToSelectedUsers
+  sendBroadcastToSelectedUsers,
+  togglePinUser,
+  deleteMessage
 } = require('../controllers/adminController');
 const { verifyToken, verifyAdmin } = require('../middleware/auth');
 
@@ -42,5 +44,11 @@ router.post('/messages/broadcast-users', sendBroadcastToSelectedUsers);
 
 // Send a private message to one user
 router.post('/messages/private', sendPrivateMessage);
+
+// Toggle pin status of a user
+router.put('/users/:id/pin', togglePinUser);
+
+// Delete a message
+router.delete('/messages/:id', deleteMessage);
 
 module.exports = router;

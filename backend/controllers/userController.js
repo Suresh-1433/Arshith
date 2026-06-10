@@ -2,24 +2,17 @@ const Message = require('../models/Message');
 const Group = require('../models/Group');
 const User = require('../models/User');
 
-// ==========================================
-// GET ALL MESSAGES OF LOGGED-IN USER
-// ==========================================
+/**
+ * Fetches all messages related to the logged-in user.
+ * This includes private messages received, group messages for groups they belong to, and messages they sent.
+ */
 exports.getMyMessages = async (req, res) => {
   try {
-    // Logged in user id
     const userId = req.user.id;
-
-    // Find groups where user is a member
     const groups = await Group.find({ members: userId });
-
-    // Get only group ids
     const groupIds = groups.map(group => group._id);
 
-    // Find messages:
-    // 1. Private messages sent to user
-    // 2. Group messages from user's groups
-    // 3. Messages sent by user
+   
     const messages = await Message.find({
       $or: [
         {
@@ -35,106 +28,95 @@ exports.getMyMessages = async (req, res) => {
         }
       ]
     })
-      .sort({ createdAt: 1 }) // oldest to latest
+      .sort({ createdAt: 1 }) 
       .populate('sender', 'username');
 
-    // Send messages response
+
     res.json(messages);
 
   } catch (err) {
-    console.log(err.message);
-    res.status(500).send('Server Error');
+    console.error('Error fetching user messages:', err.message);
+    res.status(500).json({ message: 'Server Error' });
   }
 };
 
-// ==========================================
-// SEND MESSAGE TO ADMIN
-// ==========================================
+/**
+ * Sends a direct message from the user to the admin.
+ * Emits the message via Socket.io in real-time.
+ */
 exports.sendMessageToAdmin = async (req, res) => {
   try {
-    // Get message content from frontend
-    const { content } = req.body;
-
-    // Find admin user
+    const { content, attachment, isCall } = req.body;
     const admin = await User.findOne({ role: 'admin' });
 
-    // If admin not found
     if (!admin) {
       return res.status(404).json({
         message: 'No admin found'
       });
     }
 
-    // Create new message
     const newMessage = new Message({
       content: content,
       sender: req.user.id,
       recipient: admin._id,
       recipientModel: 'User',
-      type: 'private'
+      type: 'private',
+      attachment: attachment || '',
+      isCall: isCall || false
     });
 
-    // Save message in database
+  
     let message = await newMessage.save();
 
-    // Add sender username
     message = await message.populate('sender', 'username');
 
-    // Send realtime message using socket.io
     req.io.to('admin_room').emit('receive_message', message);
 
-    // Send back to sender also
+  
     req.io.to(req.user.id).emit('receive_message', message);
 
     // Response
     res.json(message);
 
   } catch (err) {
-    console.log(err.message);
-    res.status(500).send('Server Error');
+    console.error('Error sending message to admin:', err.message);
+    res.status(500).json({ message: 'Server Error' });
   }
 };
 
-// ==========================================
-// GET USER GROUPS
-// ==========================================
+/**
+ * Gets a list of all groups the logged-in user is a member of.
+ */
 exports.getUserGroups = async (req, res) => {
   try {
-
-    // Find groups where logged-in user exists
     const groups = await Group.find({
       members: req.user.id
     }).populate('members', 'username');
 
-    // Send groups
     res.json(groups);
 
   } catch (err) {
-    console.log(err.message);
-    res.status(500).send('Server Error');
+    console.error('Error fetching user groups:', err.message);
+    res.status(500).json({ message: 'Server Error' });
   }
 };
 
-// ==========================================
-// SEND MESSAGE TO GROUP
-// ==========================================
+/**
+ * Sends a message to a specific group.
+ * Only allows members of the group to send messages.
+ */
 exports.sendMessageToGroup = async (req, res) => {
   try {
+    const { groupId, content, attachment, isCall } = req.body;
 
-    // Get group id and message
-    const { groupId, content } = req.body;
-
-    // Find group
     const group = await Group.findById(groupId);
 
-    // Check group exists or not
     if (!group) {
       return res.status(404).json({
         message: 'Group not found'
       });
     }
 
-    // Check user is member of group
     if (!group.members.includes(req.user.id)) {
       return res.status(403).json({
         message: 'You are not a member of this group'
@@ -147,30 +129,76 @@ exports.sendMessageToGroup = async (req, res) => {
       sender: req.user.id,
       recipient: groupId,
       recipientModel: 'Group',
-      type: 'broadcast'
+      type: 'broadcast',
+      attachment: attachment || '',
+      isCall: isCall || false
     });
 
-    // Save message
+
     let message = await newMessage.save();
 
-    // Populate sender username
+  
     message = await message.populate('sender', 'username');
 
-    // Send realtime message to all group members
+
     group.members.forEach(memberId => {
       req.io
         .to(memberId.toString())
         .emit('receive_message', message);
     });
 
-    // Also send to admin room
     req.io.to('admin_room').emit('receive_message', message);
 
     // Response
     res.json(message);
 
   } catch (err) {
-    console.log(err.message);
-    res.status(500).send('Server Error');
+    console.error('Error sending group message:', err.message);
+    res.status(500).json({ message: 'Server Error' });
   }
-}
+};
+
+/**
+ * Deletes a message.
+ * Users can delete for themselves, or for everyone (if they are the sender).
+ */
+exports.deleteMessage = async (req, res) => {
+  try {
+    const { type } = req.body;
+    const message = await Message.findById(req.params.id);
+    
+    if (!message) {
+      return res.status(404).json({ message: 'Message not found' });
+    }
+    
+    if (type === 'everyone') {
+      if (message.sender.toString() !== req.user.id) {
+        return res.status(403).json({ message: 'Only the sender can delete for everyone' });
+      }
+      message.isDeletedForEveryone = true;
+    } else {
+      if (!message.deletedFor.includes(req.user.id)) {
+        message.deletedFor.push(req.user.id);
+      }
+    }
+    
+    await message.save();
+    
+    if (message.recipientModel === 'User') {
+      req.io.to(message.recipient.toString()).emit('message_deleted', { messageId: message._id, type, userId: req.user.id });
+    } else if (message.recipientModel === 'Group') {
+      const group = await Group.findById(message.recipient);
+      if (group) {
+        group.members.forEach(memberId => {
+          req.io.to(memberId.toString()).emit('message_deleted', { messageId: message._id, type, userId: req.user.id });
+        });
+      }
+    }
+    req.io.to('admin_room').emit('message_deleted', { messageId: message._id, type, userId: req.user.id });
+    
+    res.json({ message: 'Message deleted' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: 'Server Error' });
+  }
+};
